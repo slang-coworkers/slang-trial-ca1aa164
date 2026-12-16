@@ -9498,8 +9498,27 @@ Expr* SemanticsExprVisitor::visitModifiedTypeExpr(ModifiedTypeExpr* expr)
     // resulting `Type`.
     //
     List<Val*> modifierVals;
+    bool isInsideLayoutGroup = false;
     for (auto modifier : expr->modifiers)
     {
+        // The parser represents `layout(...)` as a group of modifiers between
+        // begin and end markers. A `layout(...)` qualifier is not accepted on a
+        // type, so we report the group once, at the `layout` keyword, rather than
+        // once for each marker and qualifier inside it (some of which have no
+        // source location).
+        if (as<GLSLLayoutModifierGroupBegin>(modifier))
+        {
+            getSink()->diagnose(Diagnostics::ModifierNotAllowed{.modifier = modifier});
+            isInsideLayoutGroup = true;
+            continue;
+        }
+        if (isInsideLayoutGroup)
+        {
+            if (as<GLSLLayoutModifierGroupEnd>(modifier))
+                isInsideLayoutGroup = false;
+            continue;
+        }
+
         if (auto matrixLayoutModifier = as<MatrixLayoutModifier>(modifier))
         {
             if (auto matrixType = as<MatrixExpressionType>(baseType))
@@ -9593,10 +9612,11 @@ Val* SemanticsExprVisitor::checkTypeModifier(Modifier* modifier, Type* type)
     }
     else
     {
-        // TODO: more complete error message here
-        getSink()->diagnose(Diagnostics::Unexpected{
-            .message = "unknown type modifier in semantic checking",
-            .location = modifier->loc});
+        // Where a type is parsed on its own rather than as part of a declaration,
+        // the parser attaches every leading modifier to the type and relies on
+        // this check to reject the ones that do not apply to types, such as
+        // `override` in `property override float3 X`.
+        getSink()->diagnose(Diagnostics::ModifierNotAllowed{.modifier = modifier});
         return nullptr;
     }
 }
